@@ -1,0 +1,12 @@
+# Directorio de compilación
+build/
+
+# Archivos de objeto y binarios
+*.o
+*.a
+*.so
+*.out
+
+# Archivos temporales
+*.log
+nohup.out
