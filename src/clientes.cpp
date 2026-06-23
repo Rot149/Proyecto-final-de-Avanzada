@@ -6,81 +6,84 @@
 #include <cstring>
 #include <iostream>
 
-ClientHandler::ClientHandler(int clientFd, Race* race, int id) : fd(clientFd), race(race), clientId(id) {}
+ClientHandler::ClientHandler(int descriptorCliente, Race* carrera, int id)
+    : descriptor(descriptorCliente), carrera(carrera), idCliente(id) {}
 
 ClientHandler::~ClientHandler() {
-    running = false;
-    if (recvThread.joinable()) {
-        recvThread.join();
+    corriendo = false;
+    if (hiloRecepcion.joinable()) {
+        hiloRecepcion.join();
     }
-    // FIX: solo cerrar si no fue cerrado ya por receiveLoop
-    if (fd >= 0) {
-        close(fd);
-        fd = -1;
+    // Solo cerrar si no fue cerrado ya por receiveLoop
+    if (descriptor >= 0) {
+        close(descriptor);
+        descriptor = -1;
     }
 }
 
 void ClientHandler::start() {
-    running = true;
-    recvThread = std::thread(&ClientHandler::receiveLoop, this);
+    corriendo = true;
+    hiloRecepcion = std::thread(&ClientHandler::receiveLoop, this);
 }
 
-void ClientHandler::sendMessage(const std::string& msg) {
-    std::lock_guard<std::mutex> lock(sendMutex);
-    if (fd < 0) return;
-    // FIX: verificar resultado de send y marcar como desconectado si falla
-    ssize_t sent = send(fd, msg.c_str(), msg.size(), MSG_NOSIGNAL);
-    if (sent < 0) {
-        running = false;
+void ClientHandler::sendMessage(const std::string& mensaje) {
+    std::lock_guard<std::mutex> bloqueo(mutexEnvio);
+    if (descriptor < 0) return;
+    // Verificar resultado de send y marcar como desconectado si falla
+    ssize_t enviado = send(descriptor, mensaje.c_str(), mensaje.size(), MSG_NOSIGNAL);
+    if (enviado < 0) {
+        corriendo = false;
     }
 }
 
 void ClientHandler::receiveLoop() {
-    char buffer[1024];
+    char bufer[1024];
     std::string acumulado;
-    while (running) {
-        int n = recv(fd, buffer, sizeof(buffer)-1, 0);
+    while (corriendo) {
+        int n = recv(descriptor, bufer, sizeof(bufer)-1, 0);
         if (n <= 0) {
-            running = false;
-            race->removeClient(this);
+            corriendo = false;
+            carrera->removeClient(this);
             break;
         }
-        buffer[n] = '\0';
-        acumulado += buffer;
+        bufer[n] = '\0';
+        acumulado += bufer;
         size_t pos;
         while ((pos = acumulado.find('\n')) != std::string::npos) {
-            std::string msg = acumulado.substr(0, pos);
+            std::string mensaje = acumulado.substr(0, pos);
             acumulado.erase(0, pos+1);
-            parseMessage(msg);
+            parseMessage(mensaje);
         }
     }
-    // FIX: cerrar fd aquí y marcarlo como -1 para evitar doble close en el destructor
-    if (fd >= 0) {
-        close(fd);
-        fd = -1;
+    // Cerrar descriptor aquí y marcarlo como -1 para evitar doble close en el destructor
+    if (descriptor >= 0) {
+        close(descriptor);
+        descriptor = -1;
     }
 }
 
-void ClientHandler::parseMessage(const std::string& msg) {
-    std::istringstream iss(msg);
+void ClientHandler::parseMessage(const std::string& mensaje) {
+    std::istringstream iss(mensaje);
     std::string comando;
     iss >> comando;
     if (comando == "BET") {
-        int horseId, amount;
-        if (iss >> horseId >> amount) {
-            Bet bet{clientId, horseId, amount};
-            race->addBet(bet);
+        int idCaballo, monto;
+        if (iss >> idCaballo >> monto) {
+            Bet apuesta{idCliente, idCaballo, monto};
+            carrera->addBet(apuesta);
             sendMessage("BET_ACCEPTED\n");
         } else {
             sendMessage("BET_REJECTED Invalid format\n");
         }
     } else if (comando == "STATUS") {
-        sendMessage(race->getStatus());
+        sendMessage(carrera->getStatus());
+    } else if (comando == "BETS") {
+        sendMessage(carrera->getBets());
     } else if (comando == "READY") {
         // opcional: podría usarse para sincronizar inicio
     } else if (comando == "QUIT") {
-        running = false;
-        race->removeClient(this);
+        corriendo = false;
+        carrera->removeClient(this);
     } else {
         sendMessage("UNKNOWN COMMAND\n");
     }

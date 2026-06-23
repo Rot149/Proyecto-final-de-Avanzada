@@ -1,11 +1,12 @@
-// Horse.cpp
+// Caballo.cpp
 #include "caballo.h"
 #include "carrera.h"
 #include <random>
 #include <thread>
 #include <chrono>
+#include <cstdint>
 
-Horse::Horse(int id, Race* race, int meta) : id(id), race(race), metaDistancia(meta) {}
+Horse::Horse(int id, Race* carrera, int meta) : id(id), carrera(carrera), metaDistancia(meta) {}
 
 Horse::~Horse() {
     if (hilo.joinable()) {
@@ -29,22 +30,31 @@ int Horse::getId() const {
 }
 
 int Horse::getDistance() const {
-    return race->getDistance(id);
+    return carrera->getDistance(id);
 }
 
 void Horse::run() {
-    race->waitForStart();
+    carrera->waitForStart();
 
+    // Semilla compuesta: entropia del SO + id del caballo + tiempo de alta resolución
     std::random_device rd;
-    std::mt19937 gen(rd());
+    uint64_t seed = static_cast<uint64_t>(rd())
+                  ^ (static_cast<uint64_t>(id) << 32)
+                  ^ static_cast<uint64_t>(
+                        std::chrono::high_resolution_clock::now()
+                            .time_since_epoch().count());
+
+    // Motor Mersenne Twister 19937 inicializado con la semilla compuesta
+    std::mt19937_64 gen(seed);
+
     std::uniform_int_distribution<> avance(1, 3);      // avance lento → carrera ~15s
     std::uniform_int_distribution<> espera(200, 500);  // pausa entre pasos (ms)
 
-    while (!race->hasWinner()) {
+    while (!carrera->hasWinner()) {
         int incremento = avance(gen);
-        race->updateDistance(id, incremento);
-        if (race->getDistance(id) >= metaDistancia) {
-            race->declareWinner(id);
+        carrera->updateDistance(id, incremento);
+        if (carrera->getDistance(id) >= metaDistancia) {
+            carrera->declareWinner(id);
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(espera(gen)));

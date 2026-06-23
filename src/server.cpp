@@ -8,28 +8,28 @@
 #include <chrono>
 #include <thread>
 
-Server::Server(int port, int numCaballos, int meta)
-    : port(port), numCaballos(numCaballos), meta(meta),
-      race(std::make_unique<Race>(numCaballos, meta)), serverFd(-1)
+Server::Server(int puerto, int numCaballos, int meta)
+    : puerto(puerto), numCaballos(numCaballos), meta(meta),
+      carrera(std::make_unique<Race>(numCaballos, meta)), descriptorServidor(-1)
 {
-    serverFd = socket(AF_INET, SOCK_STREAM, 0);
-    if (serverFd < 0) {
+    descriptorServidor = socket(AF_INET, SOCK_STREAM, 0);
+    if (descriptorServidor < 0) {
         std::cerr << "Error creando socket\n";
         exit(1);
     }
-    int opt = 1;
-    setsockopt(serverFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    int opcion = 1;
+    setsockopt(descriptorServidor, SOL_SOCKET, SO_REUSEADDR, &opcion, sizeof(opcion));
 
-    struct sockaddr_in address{};
-    address.sin_family      = AF_INET;
-    address.sin_addr.s_addr = INADDR_ANY;
-    address.sin_port        = htons(port);
+    struct sockaddr_in direccion{};
+    direccion.sin_family      = AF_INET;
+    direccion.sin_addr.s_addr = INADDR_ANY;
+    direccion.sin_port        = htons(puerto);
 
-    if (bind(serverFd, (struct sockaddr*)&address, sizeof(address)) < 0) {
+    if (bind(descriptorServidor, (struct sockaddr*)&direccion, sizeof(direccion)) < 0) {
         std::cerr << "Error en bind\n";
         exit(1);
     }
-    if (listen(serverFd, 10) < 0) {
+    if (listen(descriptorServidor, 10) < 0) {
         std::cerr << "Error en listen\n";
         exit(1);
     }
@@ -40,59 +40,69 @@ Server::~Server() {
 }
 
 void Server::start() {
-    running = true;
-    acceptThread = std::thread(&Server::acceptClients, this);
+    corriendo = true;
+    hiloAceptar = std::thread(&Server::acceptClients, this);
 
-    std::cout << "Esperando clientes durante 30 segundos...\n";
-    std::this_thread::sleep_for(std::chrono::seconds(30));
+    std::cout << "Esperando clientes...\n";
+    std::cout <<" ------- Presiona ENTER para iniciar la carrera.-------\n";
+    std::cin.get();
 
     startRaceWhenReady();
 
     // Esperar a que todos los caballos terminen
-    for (auto& h : horses) {
-        h->join();
+    for (auto& caballo : caballos) {
+        caballo->join();
     }
+
+    std::cout << "Carrera terminada. Cerrando servidor...\n";
+
+    // Dar tiempo a los clientes para recibir el mensaje WINNER antes de cerrar
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+
+    // Cerrar todos los clientes conectados
+    manejadores.clear();
 
     stop();
 }
 
 void Server::stop() {
-    running = false;
-    // FIX: cerrar serverFd para desbloquear accept() en acceptClients()
-    if (serverFd >= 0) {
-        close(serverFd);
-        serverFd = -1;
+    corriendo = false;
+    // Cerrar descriptorServidor para desbloquear accept() en acceptClients()
+    if (descriptorServidor >= 0) {
+        close(descriptorServidor);
+        descriptorServidor = -1;
     }
-    if (acceptThread.joinable()) {
-        acceptThread.join();
+    if (hiloAceptar.joinable()) {
+        hiloAceptar.join();
     }
+    std::cout << "Servidor cerrado.\n";
 }
 
 void Server::acceptClients() {
-    int nextId = 0;
-    while (running) {
-        struct sockaddr_in clientAddr{};
-        socklen_t clientLen = sizeof(clientAddr);
-        int clientFd = accept(serverFd, (struct sockaddr*)&clientAddr, &clientLen);
-        if (clientFd < 0) {
-            if (!running) break;   // cierre normal
+    int siguienteId = 0;
+    while (corriendo) {
+        struct sockaddr_in dirCliente{};
+        socklen_t longCliente = sizeof(dirCliente);
+        int descriptorCliente = accept(descriptorServidor, (struct sockaddr*)&dirCliente, &longCliente);
+        if (descriptorCliente < 0) {
+            if (!corriendo) break;   // cierre normal
             continue;
         }
-        std::cout << "Cliente " << nextId << " conectado\n";
-        auto handler = std::make_unique<ClientHandler>(clientFd, race.get(), nextId++);
-        race->registerClient(handler.get());
-        handler->start();
-        handlers.push_back(std::move(handler));
+        std::cout << "Cliente " << siguienteId << " conectado\n";
+        auto manejador = std::make_unique<ClientHandler>(descriptorCliente, carrera.get(), siguienteId++);
+        carrera->registerClient(manejador.get());
+        manejador->start();
+        manejadores.push_back(std::move(manejador));
     }
 }
 
 void Server::startRaceWhenReady() {
-    // FIX: crear y lanzar los caballos antes de notificar el inicio
+    // Crear y lanzar los caballos antes de notificar el inicio
     std::cout << "Lanzando carrera con " << numCaballos << " caballos, meta=" << meta << "\n";
     for (int i = 0; i < numCaballos; i++) {
-        auto h = std::make_unique<Horse>(i, race.get(), meta);
-        h->start();
-        horses.push_back(std::move(h));
+        auto caballo = std::make_unique<Horse>(i, carrera.get(), meta);
+        caballo->start();
+        caballos.push_back(std::move(caballo));
     }
-    race->startRace();
+    carrera->startRace();
 }
